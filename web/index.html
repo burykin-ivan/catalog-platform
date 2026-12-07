@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Каталог товаров</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; color: #172436; background: #f3f6fa; margin: 0; }
+    main { max-width: 840px; margin: 4rem auto; padding: 0 1.25rem; }
+    button { font: inherit; padding: .6rem 1rem; color: white; background: #164b78;
+             border: 0; border-radius: .35rem; cursor: pointer; }
+    button:disabled { opacity: .65; }
+    ul { list-style: none; padding: 0; display: grid; gap: .75rem; }
+    li { background: white; border: 1px solid #d5deea; border-radius: .5rem; padding: 1rem; }
+    li span { display: block; margin-top: .25rem; }
+  </style>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Каталог товаров</h1>
+    <button id="refresh" type="button">Обновить</button>
+    <p id="status" role="status">Загрузка каталога…</p>
+    <ul id="products" aria-label="Список товаров"></ul>
+  </main>
+</body>
+</html>
