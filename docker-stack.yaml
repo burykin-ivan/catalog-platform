@@ -1,0 +1,98 @@
+version: "3.8"
+
+x-stateless: &stateless
+  replicas: 2
+  placement:
+    preferences:
+      - spread: node.labels.catalog_zone
+  restart_policy:
+    condition: any
+    delay: 3s
+  update_config:
+    parallelism: 1
+    order: start-first
+    delay: 5s
+    monitor: 40s
+    failure_action: rollback
+  rollback_config:
+    parallelism: 1
+    order: start-first
+    monitor: 40s
+
+x-stateful: &stateful
+  replicas: 1
+  placement:
+    constraints:
+      - node.labels.catalog_data == true
+  restart_policy:
+    condition: any
+    delay: 3s
+  update_config:
+    order: stop-first
+    monitor: 50s
+    failure_action: rollback
+  rollback_config:
+    order: stop-first
+    monitor: 50s
+
+services:
+  proxy:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}-proxy:${IMAGE_TAG:?set IMAGE_TAG}
+    networks: [app]
+    ports:
+      - target: 80
+        published: ${CATALOG_PORT:-8080}
+        protocol: tcp
+        mode: ingress
+    deploy: *stateless
+
+  web:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}-web:${IMAGE_TAG:?set IMAGE_TAG}
+    networks: [app]
+    deploy: *stateless
+
+  api:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}-api:${IMAGE_TAG:?set IMAGE_TAG}
+    environment:
+      DB_HOST: db
+      DB_NAME: catalog
+      DB_USER: catalog
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      REDIS_HOST: cache
+      CACHE_TTL: "${CACHE_TTL:-60}"
+    secrets: [db_password]
+    networks: [app, data]
+    deploy: *stateless
+
+  db:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}-db:${IMAGE_TAG:?set IMAGE_TAG}
+    environment:
+      POSTGRES_DB: catalog
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [data]
+    deploy: *stateful
+
+  cache:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}-cache:${IMAGE_TAG:?set IMAGE_TAG}
+    networks: [data]
+    deploy: *stateful
+
+networks:
+  app:
+    driver: overlay
+  data:
+    driver: overlay
+    internal: true
+
+volumes:
+  postgres_data:
+
+secrets:
+  db_password:
+    external: true
+    name: catalog_db_password
+

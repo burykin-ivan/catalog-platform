@@ -42,3 +42,55 @@ docker compose ps
 Сайт доступен по адресу http://127.0.0.1:8080/. Для проверки API дважды выполните `curl.exe -i http://127.0.0.1:8080/api/products`. После первого чтения с пустым кэшем заголовок `X-Catalog-Cache` принимает значение `MISS`. При повторном запросе в пределах TTL возвращается `HIT`.
 
 Команда `docker compose down` останавливает сервисы, сохраняя том PostgreSQL. Сохраните тот же файл пароля для следующего запуска: образ PostgreSQL применяет начальный пароль и тестовые данные при первом создании базы.
+
+
+## Развёртывание в Docker Swarm
+
+На двух узлах Linux установите Docker Engine. Узлы должны видеть друг друга по стабильным IPv4-адресам. Для двух ВМ VirtualBox подойдёт общая сеть только для хоста в дополнение к адаптеру NAT для доступа к реестру. В сети стенда необходимы TCP 2377 на менеджере и взаимная доступность TCP/UDP 7946 и UDP 4789 между узлами. Порт приложения TCP 8080 открывается для клиента в сети стенда.
+
+На менеджере выполните команды ниже, подставив его адрес. Команда `docker swarm join-token worker` выдаёт команду подключения рабочего узла. Выполните её на worker, сохранив токен вне Git и материалов защиты.
+
+```bash
+docker swarm init --advertise-addr <IP-менеджера>
+docker swarm join-token worker
+docker node ls
+```
+
+На менеджере укажите имя или ID рабочего узла. Метки зон помогают распределить реплики между узлами. Метка данных закрепляет PostgreSQL с его локальным томом и Redis на одном узле.
+
+```bash
+MANAGER=$(docker node inspect self --format '{{.ID}}')
+WORKER=<имя-или-ID-worker>
+docker node update --label-add catalog_zone=manager --label-add catalog_data=true "$MANAGER"
+docker node update --label-add catalog_zone=worker "$WORKER"
+openssl rand -hex 32 | docker secret create catalog_db_password -
+```
+
+Создание секрета выполняется один раз для новой базы. При повторном развёртывании используйте существующий секрет. Для стека требуются пять образов с общим префиксом и тегом, доступных обоим узлам. В примере ниже образы публикуются в заранее настроенный реестр. Для доставки через CI используйте тот же формат имён.
+
+```bash
+export IMAGE_PREFIX=ghcr.io/<владелец>/catalog-platform
+export IMAGE_TAG="$(git rev-parse HEAD)"
+docker login ghcr.io
+for component in proxy web api db cache; do
+    image="$IMAGE_PREFIX-$component:$IMAGE_TAG"
+    docker build -t "$image" "$component" && docker push "$image" || exit 1
+done
+```
+
+После успешной публикации всех пяти образов:
+
+```bash
+docker stack config -c docker-stack.yaml >/dev/null
+docker stack deploy --with-registry-auth -c docker-stack.yaml catalog
+docker stack services catalog
+docker stack ps catalog --filter desired-state=running
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS -i http://127.0.0.1:8080/api/products
+```
+
+После сходимости ожидаются две реплики каждого из сервисов proxy, web и api, а также по одному экземпляру db и cache. В режиме ingress приложение доступно через порт 8080 любого активного узла, к которому у клиента есть сетевой доступ. Проверка полного пути запроса выполняется через `/api/products`.
+
+На учебном стенде можно вывести выделенный рабочий узел из эксплуатации командой `docker node update --availability drain "$WORKER"`, повторить HTTP-запросы через адрес менеджера и проверить перемещение задач командой `docker stack ps catalog`. Верните узел командой `docker node update --availability active "$WORKER"`. Возврат узла разрешает новое размещение, а текущие задачи Swarm могут остаться на менеджере. Для повторного распределения реплик в контролируемом эксперименте выполните по очереди `docker service update --force` для `catalog_proxy`, `catalog_web` и `catalog_api`, проверяя сходимость после каждой команды.
+
+Проверка с `drain` показывает поведение при плановом выводе рабочего узла. Менеджер, PostgreSQL и его локальный диск в этой топологии остаются единичными точками отказа. Последовательное обновление с автоматическим откатом настроено на уровне сервисов. Для возврата всего приложения к согласованной версии повторно разверните стек с предыдущим тегом всех пяти образов. Откат образа не восстанавливает содержимое тома.
