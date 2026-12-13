@@ -35,7 +35,9 @@ jobs:
           umask 022
           mkdir -p secrets
           openssl rand -hex 32 > secrets/db_password
-          docker compose -p catalog-ci up -d --build --wait --wait-timeout 120
+          # Publish a single-platform image without a separate provenance manifest.
+          docker compose -p catalog-ci build --provenance=false
+          docker compose -p catalog-ci up -d --no-build --wait --wait-timeout 120
 
       - name: Check frontend, PostgreSQL and Redis
         run: bash scripts/smoke-compose.sh
@@ -50,6 +52,7 @@ jobs:
             source="catalog-ci-$component:latest"
             target="ghcr.io/${GITHUB_REPOSITORY,,}-$component:$GITHUB_SHA"
             docker tag "$source" "$target"
+            echo "Publishing $target"
             docker push "$target"
           done
 
